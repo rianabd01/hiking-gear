@@ -1,10 +1,15 @@
 [versions]
+agp = "9.4.1"
+androidx-activity = "1.13.0"
 kotlin = "2.4.21"
 composeMultiplatform = "1.12.2"
 material3 = "1.12.0-alpha03"
 tablerIcons = "2.2.1"
+maplibre = "13.8.0"
 
 [libraries]
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
+maplibre-android = { module = "org.maplibre.gl:android-sdk-opengl", version.ref = "maplibre" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "composeMultiplatform" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "composeMultiplatform" }
@@ -13,6 +18,8 @@ compose-material3 = { module = "org.jetbrains.compose.material3:material3", vers
 icons-tabler-outline = { module = "com.composables:icons-tabler-outline-cmp", version.ref = "tablerIcons" }
 
 [plugins]
+androidApplication = { id = "com.android.application", version.ref = "agp" }
+androidMultiplatformLibrary = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "composeMultiplatform" }
 composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

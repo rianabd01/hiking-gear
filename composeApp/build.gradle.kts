@@ -1,13 +1,19 @@
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
+    alias(libs.plugins.androidMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
 }
 
 kotlin {
-    // Fast local unit tests on macOS without waiting for iOS Simulator.
-    // ponytail: add androidLibrary() + :androidApp module when targeting Android/Huawei.
+    // Fast local unit tests on desktop/host without waiting for simulator/emulator.
     jvm()
+
+    android {
+        namespace = "com.hikinggear.shared"
+        compileSdk = 37
+        minSdk = 24
+    }
 
     listOf(
         iosArm64(),
@@ -29,6 +35,10 @@ kotlin {
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+        }
+        androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.maplibre.android)
         }
     }
 }
