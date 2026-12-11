@@ -5,6 +5,9 @@ build/
 **/build/
 .gradle-test-kit/
 local.properties
+keystore.properties
+*.jks
+*.keystore
 *.hprof
 hs_err_pid*
 
@@ -24,6 +27,9 @@ DerivedData/
 *.dSYM.zip
 *.dSYM
 .swiftpm/
+
+# Local screenshots
+docs/screenshots/
 
 # Graphify
 graphify-out/
