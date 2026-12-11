@@ -1,10 +1,42 @@
 [
   {
+    "label": "Android: Build Debug APK",
+    "command": ".\\gradlew.bat :androidApp:assembleDebug --no-daemon",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+  },
+  {
+    "label": "Android: Build Release APK",
+    "command": ".\\gradlew.bat :androidApp:assembleRelease --no-daemon",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+  },
+  {
+    "label": "Android: Install & Run on Emulator",
+    "command": ".\\gradlew.bat :androidApp:installDebug --no-daemon; if ($?) { & \"$env:LOCALAPPDATA\\Android\\Sdk\\platform-tools\\adb.exe\" shell am start -n com.hikinggear.android/.MainActivity }",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+  },
+  {
+    "label": "Android: Launch Emulator (Pixel_10)",
+    "command": "& \"$env:LOCALAPPDATA\\Android\\Sdk\\emulator\\emulator.exe\" -avd Pixel_10",
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+  },
+  {
     "label": "KMP: Run JVM Tests",
-    "command": "./gradlew :composeApp:jvmTest --no-daemon",
-    "env": {
-      "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
-    },
+    "command": ".\\gradlew.bat :composeApp:jvmTest --no-daemon",
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always",
+  },
+  {
+    "label": "KMP: Compile JVM",
+    "command": ".\\gradlew.bat :composeApp:jvmMainClasses --no-daemon",
     "use_new_terminal": false,
     "allow_concurrent_runs": false,
     "reveal": "always",
@@ -60,12 +92,11 @@
     "use_new_terminal": false,
     "reveal": "always",
     "env": {
-      "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
       "KOTLIN_PKG": "$ZED_CUSTOM_kotlin_package_name",
       "KOTLIN_CLS": "$ZED_CUSTOM_kotlin_class_name",
       "KOTLIN_METHOD": "$ZED_CUSTOM_kotlin_method_name",
     },
-    "shell": { "with_arguments": { "program": "/bin/sh", "args": ["-c"] } },
+    "shell": { "with_arguments": { "program": "C:\\Program Files\\Git\\bin\\sh.exe", "args": ["-c"] } },
   },
   {
     "label": "KMP: Test $ZED_CUSTOM_kotlin_class_name (JVM)",
@@ -74,18 +105,14 @@
     "use_new_terminal": false,
     "reveal": "always",
     "env": {
-      "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
       "KOTLIN_PKG": "$ZED_CUSTOM_kotlin_package_name",
       "KOTLIN_CLS": "$ZED_CUSTOM_kotlin_class_name",
     },
-    "shell": { "with_arguments": { "program": "/bin/sh", "args": ["-c"] } },
+    "shell": { "with_arguments": { "program": "C:\\Program Files\\Git\\bin\\sh.exe", "args": ["-c"] } },
   },
   {
     "label": "Gradle: Clean",
-    "command": "./gradlew clean --no-daemon",
-    "env": {
-      "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
-    },
+    "command": ".\\gradlew.bat clean --no-daemon",
     "use_new_terminal": false,
     "allow_concurrent_runs": false,
     "reveal": "always",

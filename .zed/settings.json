@@ -14,12 +14,6 @@
       "preferred_line_length": 120
     }
   },
-  "terminal": {
-    "env": {
-      "JAVA_HOME": "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
-      "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
-    }
-  },
   "file_scan_exclusions": [
     "**/.git",
     "**/.gradle",
