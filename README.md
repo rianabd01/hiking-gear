@@ -1,21 +1,22 @@
 # Hiking Gear
 
-Offline hiking navigation app for iOS built with Kotlin Multiplatform and Compose Multiplatform.
+Hiking navigation app for iOS and Android
+
+![Hiking Gear Preview](docs/preview.png)
 
 ## Features
 
-- **Maps & GPX**: open `.gpx` files, switch map styles (Standard, Topo, Satellite, Dark), and download map regions for offline use with MapLibre.
+- **GPX**: open `.gpx` files, switch map styles and download gpx covered area for offline access.
 - **Geospatial PDF**: open georeferenced PDFs (ISO 32000-1 & TerraGo) via PDFKit with live GPS position and GPX route overlays.
-- **Hike Recording**: record live tracks (duration, distance, elevation), save locally as `.gpx`, inspect stats, and share routes.
+- **Hike Record**: record live tracks (duration, distance, elevation), inspect stats, and share routes.
 - **Compass**: live device heading with GPS coordinates and elevation.
-- **Language**: Indonesian and English UI selectable in Settings.
 
 ## Running the App
 
 ### Prerequisites
 
-- macOS + Xcode
-- OpenJDK 21 (`brew install openjdk@21`)
+- macOS + Xcode (for iOS) or Android SDK (for Android)
+- OpenJDK 21
 
 ### Run Tests
 
@@ -34,4 +35,10 @@ xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug 
   -destination 'platform=iOS Simulator,name=iPhone 17' build
 ```
 
-If you use **Zed**, all KMP test, compile, and iOS simulator launch tasks are preconfigured in `.zed/tasks.json`.
+### Build on Android
+
+```bash
+./gradlew :androidApp:assembleDebug --no-daemon
+```
+
+If you use **Zed**, all KMP test, compile, Android, and iOS simulator launch tasks are preconfigured in `.zed/tasks.json`.
