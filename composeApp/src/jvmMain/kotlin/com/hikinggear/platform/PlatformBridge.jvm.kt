@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -160,6 +161,10 @@ private fun kindFromId(id: String): SavedFileKind? = when {
 private fun isSafeId(id: String): Boolean =
     kindFromId(id) != null && !id.contains('/') && !id.contains('\\') && !id.contains("..")
 
+actual object BackgroundLocationController {
+    actual fun setRecordingActive(active: Boolean) = Unit
+}
+
 @Composable
 actual fun rememberFilePicker(
     allowedExtensions: List<String>,
@@ -170,7 +175,7 @@ actual fun rememberFilePicker(
 actual fun rememberLiveLocation(
     enabled: Boolean,
     keepActiveInBackground: Boolean,
-): State<LiveLocation?> = remember { mutableStateOf(null) }
+): State<LiveLocation?> = HikeRecordingManager.liveLocation.collectAsState()
 
 @Composable
 actual fun rememberCompassHeading(): State<CompassHeading?> = remember { mutableStateOf(null) }

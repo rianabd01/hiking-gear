@@ -93,6 +93,7 @@ import com.hikinggear.geo.estimateSlippyTileCount
 import com.hikinggear.geo.formatDurationHms
 import com.hikinggear.platform.GeoPdfNativeViewer
 import com.hikinggear.platform.GpxNativeMapViewer
+import com.hikinggear.platform.HikeRecordingManager
 import com.hikinggear.platform.ActivityShareModel
 import com.hikinggear.platform.AppLanguage
 import com.hikinggear.platform.LocalFileStore
@@ -234,9 +235,7 @@ private fun initialViewerForFileId(
 @Composable
 fun App() {
     MaterialTheme(colorScheme = HikingColorScheme) {
-        val initialSession = remember {
-            LocalFileStore.readActiveSession()?.let(ActiveHikeSession::deserialize)
-        }
+        val initialSession = remember { HikeRecordingManager.ensureHydrated() }
         var appLanguage by remember {
             mutableStateOf(AppLanguage.fromCode(LocalFileStore.readLanguageCode()))
         }
@@ -244,7 +243,7 @@ fun App() {
         var showSettings by remember { mutableStateOf(false) }
         var currentTab by remember { mutableStateOf(AppTab.MAP) }
         var mapMode by remember { mutableStateOf(MapMode.STANDARD) }
-        var activeSession by remember { mutableStateOf(initialSession) }
+        val activeSession by HikeRecordingManager.session.collectAsState()
         var savedFiles by remember { mutableStateOf(LocalFileStore.list()) }
         var activeViewer by remember {
             mutableStateOf<ActiveViewer?>(
@@ -330,50 +329,30 @@ fun App() {
             }
         }
 
-        LaunchedEffect(liveLocation, isRecording) {
-            val loc = liveLocation ?: return@LaunchedEffect
-            val session = activeSession ?: return@LaunchedEffect
-            if (session.status != RecordingStatus.RECORDING) return@LaunchedEffect
-            val updated = session.appendLocation(loc, currentTimeMillis()) ?: return@LaunchedEffect
-            activeSession = updated
-            LocalFileStore.writeActiveSession(updated.serialize())
-        }
-
         fun startHike() {
             if (activeSession != null) return
             val now = currentTimeMillis()
-            val started = ActiveHikeSession.start(now, sourceFileId = activeViewer?.sourceFileId)
-            activeSession = started
+            HikeRecordingManager.start(sourceFileId = activeViewer?.sourceFileId, nowMs = now)
             nowMs = now
             statusMessage = null
-            LocalFileStore.writeActiveSession(started.serialize())
         }
 
         fun pauseHike() {
-            val session = activeSession ?: return
-            val paused = session.pause(currentTimeMillis())
-            activeSession = paused
-            LocalFileStore.writeActiveSession(paused.serialize())
+            HikeRecordingManager.pause(currentTimeMillis())
         }
 
         fun resumeHike() {
-            val session = activeSession ?: return
             val now = currentTimeMillis()
-            val resumed = session.resume(now)
-            activeSession = resumed
+            HikeRecordingManager.resume(now) ?: return
             nowMs = now
-            LocalFileStore.writeActiveSession(resumed.serialize())
         }
 
         fun stopHike() {
-            val session = activeSession?.pause(currentTimeMillis()) ?: return
+            val session = HikeRecordingManager.pause(currentTimeMillis()) ?: return
             if (session.pointCount > 0) {
-                activeSession = session
-                LocalFileStore.writeActiveSession(session.serialize())
                 pendingStopSession = session
             } else {
-                LocalFileStore.clearActiveSession()
-                activeSession = null
+                HikeRecordingManager.clear()
                 statusMessage = strings.sessionStoppedEmpty
             }
         }
@@ -385,8 +364,7 @@ fun App() {
             if (saved != null) {
                 LocalFileStore.rename(saved.id, finalTitle)
             }
-            LocalFileStore.clearActiveSession()
-            activeSession = null
+            HikeRecordingManager.clear()
             pendingStopSession = null
             savedFiles = LocalFileStore.list()
             statusMessage = strings.activitySaved(finalTitle)

@@ -88,12 +88,19 @@ data class ActiveHikeSession(
 
     fun appendLocation(loc: LiveLocation, nowMs: Long): ActiveHikeSession? {
         if (status != RecordingStatus.RECORDING) return null
-        if (loc.accuracyMeters != null && loc.accuracyMeters > MAX_ACCURACY_METERS) return null
+        if (!loc.coord.lat.isFinite() || !loc.coord.lon.isFinite()) return null
+        if (loc.accuracyMeters != null && (loc.accuracyMeters < 0.0 || loc.accuracyMeters > MAX_ACCURACY_METERS)) {
+            return null
+        }
+
+        val minAllowedMs = (lastResumedAtEpochMs ?: startedAtEpochMs) - MAX_STALE_FIX_MS
+        if (nowMs < minAllowedMs) return null
 
         val currentSegs = if (segments.isEmpty()) listOf(emptyList()) else segments
         val lastSeg = currentSegs.last()
         val prev = lastSeg.lastOrNull()
         if (prev != null) {
+            if (nowMs < prev.epochMs) return null
             val moved = haversineMeters(LatLon(prev.lat, prev.lon), loc.coord)
             if (moved < MIN_STEP_METERS) return null
         }
@@ -157,7 +164,8 @@ data class ActiveHikeSession(
 
     companion object {
         private const val MIN_STEP_METERS = 5.0
-        private const val MAX_ACCURACY_METERS = 50.0
+        private const val MAX_ACCURACY_METERS = 80.0
+        private const val MAX_STALE_FIX_MS = 5_000L
 
         fun start(nowMs: Long, sourceFileId: String? = null): ActiveHikeSession = ActiveHikeSession(
             startedAtEpochMs = nowMs,

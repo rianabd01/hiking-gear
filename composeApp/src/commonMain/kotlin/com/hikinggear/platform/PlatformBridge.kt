@@ -102,6 +102,10 @@ expect object OfflineMapManager {
     fun delete(regionId: String)
 }
 
+expect object BackgroundLocationController {
+    fun setRecordingActive(active: Boolean)
+}
+
 fun offlinePackKey(regionId: String, mapMode: MapMode): String =
     if (mapMode == MapMode.STANDARD) regionId else "$regionId::${mapMode.id}"
 
