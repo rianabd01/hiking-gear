@@ -16,6 +16,9 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -295,6 +299,25 @@ private fun queryDisplayName(context: Context, uri: Uri): String? {
     return uri.lastPathSegment?.substringAfterLast('/')
 }
 
+actual object BackgroundLocationController {
+    actual fun setRecordingActive(active: Boolean) {
+        val context = AndroidPlatformContext.appContext ?: return
+        if (active) {
+            if (!hasLocationPermission(context)) return
+            val intent = Intent(context, HikeRecordingForegroundService::class.java).apply {
+                action = HikeRecordingForegroundService.ACTION_START
+            }
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }
+        } else {
+            runCatching {
+                context.stopService(Intent(context, HikeRecordingForegroundService::class.java))
+            }
+        }
+    }
+}
+
 @SuppressLint("MissingPermission")
 @Composable
 actual fun rememberLiveLocation(
@@ -302,13 +325,35 @@ actual fun rememberLiveLocation(
     keepActiveInBackground: Boolean,
 ): State<LiveLocation?> {
     val context = LocalContext.current
-    val state = remember { mutableStateOf<LiveLocation?>(null) }
     var hasPermission by remember { mutableStateOf(hasLocationPermission(context)) }
+    var hasNotificationPermission by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var requestedNotificationPermission by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         hasPermission = grants.values.any { it } || hasLocationPermission(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasNotificationPermission = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasNotificationPermission = granted ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
     }
 
     LaunchedEffect(enabled) {
@@ -322,8 +367,24 @@ actual fun rememberLiveLocation(
         }
     }
 
-    DisposableEffect(enabled, hasPermission) {
-        if (!enabled || !hasPermission) {
+    LaunchedEffect(keepActiveInBackground, hasPermission) {
+        if (!keepActiveInBackground || !hasPermission) return@LaunchedEffect
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotificationPermission &&
+            !requestedNotificationPermission
+        ) {
+            requestedNotificationPermission = true
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        BackgroundLocationController.setRecordingActive(true)
+    }
+
+    DisposableEffect(enabled, hasPermission, keepActiveInBackground) {
+        if (keepActiveInBackground || !enabled || !hasPermission) {
+            if (!enabled && !keepActiveInBackground) {
+                HikeRecordingManager.updateLiveLocation(null)
+            }
             onDispose { }
         } else {
             val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -331,15 +392,11 @@ actual fun rememberLiveLocation(
                 onDispose { }
             } else {
                 fun publish(loc: Location?) {
-                    loc ?: return
-                    state.value = LiveLocation(
-                        coord = LatLon(loc.latitude, loc.longitude),
-                        altitudeMeters = if (loc.hasAltitude()) loc.altitude else null,
-                        accuracyMeters = if (loc.hasAccuracy()) loc.accuracy.toDouble() else null,
-                    )
+                    val sample = loc?.toLocationSample() ?: return
+                    HikeRecordingManager.updateLiveLocation(sample.location, epochMs = sample.epochMs)
                 }
 
-                val listener = LocationListener { location -> publish(location) }
+                val listener = simpleLocationListener(::publish)
 
                 runCatching {
                     val lastGps = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
@@ -347,10 +404,26 @@ actual fun rememberLiveLocation(
                     publish(lastGps ?: lastNet)
                 }
                 if (manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    runCatching { manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 2f, listener) }
+                    runCatching {
+                        manager.requestLocationUpdates(
+                            LocationManager.GPS_PROVIDER,
+                            1500L,
+                            2f,
+                            listener,
+                            Looper.getMainLooper(),
+                        )
+                    }
                 }
                 if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    runCatching { manager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 3000L, 5f, listener) }
+                    runCatching {
+                        manager.requestLocationUpdates(
+                            LocationManager.NETWORK_PROVIDER,
+                            3000L,
+                            5f,
+                            listener,
+                            Looper.getMainLooper(),
+                        )
+                    }
                 }
 
                 onDispose {
@@ -359,10 +432,33 @@ actual fun rememberLiveLocation(
             }
         }
     }
-    return state
+    return HikeRecordingManager.liveLocation.collectAsState()
 }
 
-private fun hasLocationPermission(context: Context): Boolean =
+internal fun Location.toLocationSample(): LocationSample = LocationSample(
+    location = LiveLocation(
+        coord = LatLon(latitude, longitude),
+        altitudeMeters = if (hasAltitude()) altitude else null,
+        accuracyMeters = if (hasAccuracy()) accuracy.toDouble() else null,
+    ),
+    epochMs = time.takeIf { it > 0L } ?: System.currentTimeMillis(),
+)
+
+internal fun simpleLocationListener(onLocation: (Location) -> Unit): LocationListener =
+    object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            onLocation(location)
+        }
+
+        override fun onProviderEnabled(provider: String) = Unit
+
+        override fun onProviderDisabled(provider: String) = Unit
+
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+    }
+
+internal fun hasLocationPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
