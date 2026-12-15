@@ -5,6 +5,7 @@ import ComposeApp
 struct iOSApp: App {
     init() {
         IosMapBridgeRegistry.shared.bridge = MapLibreBridge.shared
+        _ = HikeRecordingManager.shared.ensureHydrated()
     }
 
     var body: some Scene {

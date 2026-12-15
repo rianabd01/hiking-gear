@@ -83,6 +83,7 @@ final class MapLibreBridge: NSObject, IosNativeMapBridge {
     private var observersRegistered = false
     private var packsObservation: NSKeyValueObservation?
     private var activeSnapshotter: MLNMapSnapshotter?
+    private var backgroundActivitySession: AnyObject?
 
     private override init() {
         super.init()
@@ -116,6 +117,26 @@ final class MapLibreBridge: NSObject, IosNativeMapBridge {
             styleModeId: styleModeId,
             recenterTrigger: Int(recenterTrigger)
         )
+    }
+
+    func setBackgroundActivitySessionActive(active: Bool) {
+        let apply = {
+            if #available(iOS 17.0, *) {
+                if active {
+                    if self.backgroundActivitySession == nil {
+                        self.backgroundActivitySession = CLBackgroundActivitySession()
+                    }
+                } else {
+                    (self.backgroundActivitySession as? CLBackgroundActivitySession)?.invalidate()
+                    self.backgroundActivitySession = nil
+                }
+            }
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
+        }
     }
 
     func refreshOfflineStates() {

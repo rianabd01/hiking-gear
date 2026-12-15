@@ -3,6 +3,7 @@ package com.hikinggear.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,11 +24,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import platform.CoreGraphics.CGPointMake
 import platform.CoreGraphics.CGRectMake
+import platform.CoreLocation.CLActivityTypeFitness
 import platform.CoreLocation.CLHeading
 import platform.CoreLocation.CLLocation
 import platform.CoreLocation.CLLocationManager
 import platform.CoreLocation.CLLocationManagerDelegateProtocol
+import platform.CoreLocation.kCLAuthorizationStatusAuthorizedWhenInUse
+import platform.CoreLocation.kCLAuthorizationStatusNotDetermined
 import platform.CoreLocation.kCLLocationAccuracyBest
+import platform.Foundation.NSBundle
 import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSDirectoryEnumerationSkipsHiddenFiles
@@ -37,6 +42,7 @@ import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileModificationDate
 import platform.Foundation.NSFileSize
 import platform.Foundation.NSNumber
+import platform.Foundation.NSThread
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
@@ -67,6 +73,8 @@ import platform.UniformTypeIdentifiers.UTTypeData
 import platform.UniformTypeIdentifiers.UTTypePDF
 import platform.UniformTypeIdentifiers.UTTypeXML
 import platform.darwin.NSObject
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import platform.posix.memcpy
 import kotlin.math.roundToInt
 
@@ -109,6 +117,7 @@ interface IosNativeMapBridge {
         shareText: String,
         onComplete: () -> Unit,
     )
+    fun setBackgroundActivitySessionActive(active: Boolean)
 }
 
 object IosMapBridgeRegistry {
@@ -116,6 +125,7 @@ object IosMapBridgeRegistry {
         set(value) {
             field = value
             value?.refreshOfflineStates()
+            value?.setBackgroundActivitySessionActive(IosLocationEngine.isBackgroundSessionWanted)
         }
 
     fun clearAllStates() {
@@ -377,62 +387,165 @@ actual fun rememberFilePicker(
 }
 
 @OptIn(ExperimentalForeignApi::class)
+private object IosLocationEngine {
+    private var manager: CLLocationManager? = null
+    private var delegate: CLLocationManagerDelegateProtocol? = null
+    private var foregroundConsumers = 0
+    private var recordingActive = false
+    private var isUpdating = false
+    private var requestedAlwaysForCurrentSession = false
+
+    val isBackgroundSessionWanted: Boolean
+        get() = recordingActive && hasBackgroundLocationMode()
+
+    fun retainForeground() {
+        runOnMain {
+            foregroundConsumers += 1
+            syncLocked()
+        }
+    }
+
+    fun releaseForeground() {
+        runOnMain {
+            if (foregroundConsumers > 0) foregroundConsumers -= 1
+            syncLocked()
+        }
+    }
+
+    fun setRecordingActive(active: Boolean) {
+        runOnMain {
+            recordingActive = active
+            if (!active) {
+                requestedAlwaysForCurrentSession = false
+            }
+            syncLocked()
+        }
+    }
+
+    private fun ensureManagerLocked(): CLLocationManager {
+        manager?.let { return it }
+        val created = CLLocationManager()
+        val locDelegate = object : NSObject(), CLLocationManagerDelegateProtocol {
+            override fun locationManager(manager: CLLocationManager, didUpdateLocations: List<*>) {
+                val samples = buildList {
+                    for (item in didUpdateLocations) {
+                        val loc = item as? CLLocation ?: continue
+                        val horizontalAcc = loc.horizontalAccuracy
+                        if (horizontalAcc < 0.0) continue
+                        val altitude = if (loc.verticalAccuracy >= 0.0) loc.altitude else null
+                        val epochMs = (loc.timestamp.timeIntervalSince1970 * 1000.0).toLong()
+                        val coord = loc.coordinate.useContents { LatLon(latitude, longitude) }
+                        add(
+                            LocationSample(
+                                location = LiveLocation(
+                                    coord = coord,
+                                    altitudeMeters = altitude,
+                                    accuracyMeters = horizontalAcc,
+                                ),
+                                epochMs = epochMs,
+                            ),
+                        )
+                    }
+                }
+                if (samples.isNotEmpty()) {
+                    HikeRecordingManager.onLocationSamples(samples)
+                }
+            }
+
+            override fun locationManagerDidChangeAuthorization(manager: CLLocationManager) {
+                syncLocked()
+            }
+
+            override fun locationManager(manager: CLLocationManager, didFailWithError: NSError) {
+                // Keep last known fix; user may not have granted permission or GPS fix is temporarily unavailable.
+            }
+        }
+        delegate = locDelegate
+        created.delegate = locDelegate
+        manager = created
+        return created
+    }
+
+    private fun syncLocked() {
+        val shouldRun = recordingActive || foregroundConsumers > 0
+        val canRunBg = isBackgroundSessionWanted
+        if (!shouldRun) {
+            val activeManager = manager
+            if (activeManager != null && isUpdating) {
+                activeManager.stopUpdatingLocation()
+            }
+            if (activeManager != null && hasBackgroundLocationMode()) {
+                activeManager.allowsBackgroundLocationUpdates = false
+                activeManager.showsBackgroundLocationIndicator = false
+            }
+            IosMapBridgeRegistry.bridge?.setBackgroundActivitySessionActive(false)
+            isUpdating = false
+            HikeRecordingManager.updateLiveLocation(null)
+            return
+        }
+
+        val activeManager = ensureManagerLocked()
+        activeManager.desiredAccuracy = kCLLocationAccuracyBest
+        activeManager.activityType = CLActivityTypeFitness
+        activeManager.distanceFilter = if (recordingActive) 3.0 else 5.0
+        activeManager.pausesLocationUpdatesAutomatically = !recordingActive
+        if (hasBackgroundLocationMode()) {
+            activeManager.allowsBackgroundLocationUpdates = canRunBg
+            activeManager.showsBackgroundLocationIndicator = canRunBg
+        }
+        IosMapBridgeRegistry.bridge?.setBackgroundActivitySessionActive(canRunBg)
+
+        when (activeManager.authorizationStatus) {
+            kCLAuthorizationStatusNotDetermined -> activeManager.requestWhenInUseAuthorization()
+            kCLAuthorizationStatusAuthorizedWhenInUse -> {
+                if (recordingActive && !requestedAlwaysForCurrentSession) {
+                    requestedAlwaysForCurrentSession = true
+                    activeManager.requestAlwaysAuthorization()
+                }
+            }
+        }
+
+        if (!isUpdating) {
+            activeManager.startUpdatingLocation()
+            isUpdating = true
+        }
+    }
+
+    private fun hasBackgroundLocationMode(): Boolean {
+        val modes = NSBundle.mainBundle.objectForInfoDictionaryKey("UIBackgroundModes") as? List<*>
+        return modes?.any { it == "location" } == true
+    }
+
+    private fun runOnMain(block: () -> Unit) {
+        if (NSThread.isMainThread) {
+            block()
+        } else {
+            dispatch_async(dispatch_get_main_queue(), block)
+        }
+    }
+}
+
+actual object BackgroundLocationController {
+    actual fun setRecordingActive(active: Boolean) {
+        IosLocationEngine.setRecordingActive(active)
+    }
+}
+
 @Composable
 actual fun rememberLiveLocation(
     enabled: Boolean,
     keepActiveInBackground: Boolean,
 ): State<LiveLocation?> {
-    val state = remember { mutableStateOf<LiveLocation?>(null) }
-    // CLLocationManager.delegate is weak in ObjC; retain delegate strongly for effect lifetime.
-    val delegateHolder = remember { mutableStateOf<CLLocationManagerDelegateProtocol?>(null) }
-
-    DisposableEffect(enabled, keepActiveInBackground) {
+    DisposableEffect(enabled) {
         if (!enabled) {
-            state.value = null
-            delegateHolder.value = null
             return@DisposableEffect onDispose {}
         }
-
-        val manager = CLLocationManager()
-        val delegate = object : NSObject(), CLLocationManagerDelegateProtocol {
-            override fun locationManager(manager: CLLocationManager, didUpdateLocations: List<*>) {
-                val loc = didUpdateLocations.lastOrNull() as? CLLocation ?: return
-                loc.coordinate.useContents {
-                    state.value = LiveLocation(
-                        coord = LatLon(latitude, longitude),
-                        altitudeMeters = loc.altitude,
-                        accuracyMeters = loc.horizontalAccuracy,
-                    )
-                }
-            }
-
-            override fun locationManager(manager: CLLocationManager, didFailWithError: NSError) {
-                // Keep last known fix; user may not have granted permission yet.
-            }
-        }
-        delegateHolder.value = delegate
-        manager.delegate = delegate
-        manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.distanceFilter = 5.0
-        if (keepActiveInBackground) {
-            manager.allowsBackgroundLocationUpdates = true
-            manager.pausesLocationUpdatesAutomatically = false
-            manager.showsBackgroundLocationIndicator = true
-        }
-        manager.requestWhenInUseAuthorization()
-        manager.startUpdatingLocation()
-
+        IosLocationEngine.retainForeground()
         onDispose {
-            manager.stopUpdatingLocation()
-            if (keepActiveInBackground) {
-                manager.allowsBackgroundLocationUpdates = false
-            }
-            manager.delegate = null
-            delegateHolder.value = null
+            IosLocationEngine.releaseForeground()
         }
     }
-
-    return state
+    return HikeRecordingManager.liveLocation.collectAsState()
 }
 
 @OptIn(ExperimentalForeignApi::class)
